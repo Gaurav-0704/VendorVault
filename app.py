@@ -98,6 +98,52 @@ def _is_public(path):
     return path in _PUBLIC_EXACT or path.startswith(_PUBLIC_PREFIX)
 
 
+# CSRF. Login is a signed session cookie, so a page on another site could make a
+# signed-in browser send POST/PUT/DELETE here (e.g. hit /api/demo/reset or swap
+# the AI key). Two layers, no token plumbing needed in the single-file frontend:
+#   1. SameSite=Lax: browsers don't attach the cookie to cross-site POSTs.
+#   2. Origin check: every browser sends Origin on a cross-origin POST/PUT/DELETE
+#      (fetch and form alike), so an unsafe request whose Origin (or, failing
+#      that, Referer) isn't this host is refused.
+# Requests with neither header can't come from a browser page on another site
+# (curl, the smoke test), so they pass; they still need the session cookie.
+app.config.update(
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=_IS_PRODUCTION,
+)
+
+_UNSAFE_METHODS = {'POST', 'PUT', 'PATCH', 'DELETE'}
+
+
+def _same_origin(url):
+    """True if url's host:port matches the host this request was sent to.
+    Behind Railway's proxy the public host may arrive in X-Forwarded-Host; a
+    cross-site page can't set that header on a victim's request (custom headers
+    need a CORS preflight this app never grants), so trusting it here is safe."""
+    if not url or url == 'null':
+        return False
+    from urllib.parse import urlsplit
+    netloc = urlsplit(url).netloc.lower()
+    hosts = {request.host.lower()}
+    fwd = request.headers.get('X-Forwarded-Host', '')
+    hosts.update(h.strip().lower() for h in fwd.split(',') if h.strip())
+    return netloc in hosts
+
+
+@app.before_request
+def csrf_protect():
+    if request.method not in _UNSAFE_METHODS:
+        return
+    origin = request.headers.get('Origin')
+    referer = request.headers.get('Referer')
+    if origin is None and referer is None:
+        return
+    source = origin if origin is not None else referer
+    if not _same_origin(source):
+        return jsonify({'error': 'cross-site request blocked'}), 403
+
+
 @app.before_request
 def require_login():
     if _is_public(request.path):
