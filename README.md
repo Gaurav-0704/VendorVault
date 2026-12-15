@@ -126,7 +126,8 @@ Copy `.env.example` to `.env`. Everything has a sensible default for local use.
 | `DB_DIR` | project root | Where the database file lives — point at a mounted volume in the cloud |
 | `APP_USERNAME` | `owner` | Login username |
 | `APP_PASSWORD` | `vendorvault` | Login password — change this |
-| `APP_SECRET_KEY` | dev default | Signs the session cookie — set a random string in production |
+| `APP_SECRET_KEY` | random per process (local only) | Signs the session cookie. **Required in production**: the app refuses to start on Railway (or with `APP_ENV=production`) without it |
+| `DEMO_MODE` | `false` | Public demo only: shows and pre-fills the login on `/login` and enables the **Clear Demo Data** reset. Leave off for a real install |
 | `WHATSAPP_VERIFY_TOKEN` | — | Meta webhook verification |
 | `WHATSAPP_ACCESS_TOKEN` | — | Meta API access |
 | `AI_MODEL_FAST` | `claude-haiku-4-5-20251001` | Model for real-time AI |
@@ -148,7 +149,7 @@ The parser suite covers clean input, typos (`noddles`→Noodles, `chiken`→Chic
 
 ## Deployment
 
-VendorVault ships with a `Dockerfile` and `railway.toml`. On Railway, connect the GitHub repo and it builds and runs on its own. Set `APP_PASSWORD` and `APP_SECRET_KEY`, and mount a volume at `/app/data` with `DB_DIR=/app/data` so data survives redeploys. The health check at `/health` confirms the app is live.
+VendorVault ships with a `Dockerfile` and `railway.toml`. On Railway, connect the GitHub repo and it builds and runs on its own. Set `APP_PASSWORD` and `APP_SECRET_KEY` (the app won't start without the secret), set `DEMO_MODE=true` only for the public demo, and mount a volume at `/app/data` with `DB_DIR=/app/data` so data survives redeploys. The health check at `/health` confirms the app is live.
 
 ---
 
