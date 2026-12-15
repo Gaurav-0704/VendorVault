@@ -7,6 +7,8 @@
 import os
 import socket
 import hmac
+import html
+import secrets
 from flask import Flask, render_template, request, jsonify, session, redirect, Response
 
 from routes.whatsapp import whatsapp_bp
@@ -30,7 +32,10 @@ from database import (
 )
 
 
-app = Flask(__name__, template_folder='.', static_folder='.')
+# static_folder must be a dedicated folder. Pointing it at '.' made Flask serve
+# the whole project root at /./<file> — source, .env, and the SQLite DB (which
+# holds the stored Anthropic key).
+app = Flask(__name__, template_folder='.', static_folder='static')
 app.register_blueprint(whatsapp_bp)
 app.register_blueprint(ai_bp)
 
@@ -51,7 +56,35 @@ except Exception as _e:
 # session cookie, no database user table. Credentials come from env vars so
 # nothing sensitive lives in the repo.
 
-app.secret_key = os.environ.get('APP_SECRET_KEY', 'dev-secret-change-me-in-production')
+def _env_flag(name):
+    return os.environ.get(name, '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+# DEMO_MODE shows the demo credentials on the login page and enables the
+# one-click data reset. Off by default: a normal deployment never shows them.
+DEMO_MODE = _env_flag('DEMO_MODE')
+
+# Railway sets these on every deployment; APP_ENV=production covers other hosts.
+_IS_PRODUCTION = (
+    any(os.environ.get(v) for v in ('RAILWAY_ENVIRONMENT_NAME', 'RAILWAY_ENVIRONMENT',
+                                    'RAILWAY_PROJECT_ID'))
+    or os.environ.get('APP_ENV', '').strip().lower() == 'production'
+)
+
+
+def _load_secret_key():
+    key = os.environ.get('APP_SECRET_KEY', '').strip()
+    if key:
+        return key
+    if _IS_PRODUCTION:
+        # Fail fast: a guessable secret lets anyone forge a logged-in session cookie.
+        raise RuntimeError('APP_SECRET_KEY must be set in production.')
+    print('[auth] APP_SECRET_KEY not set; using a random per-process key '
+          '(sessions reset on restart). Set it in .env to keep logins.', flush=True)
+    return secrets.token_hex(32)
+
+
+app.secret_key = _load_secret_key()
 OWNER_USERNAME = os.environ.get('APP_USERNAME', 'owner')
 OWNER_PASSWORD = os.environ.get('APP_PASSWORD', 'vendorvault')
 
@@ -192,18 +225,23 @@ _LOGIN_PAGE = """<!DOCTYPE html>
 
 
 def _render_login(error=''):
-    """Builds the login page with a demo-credentials box and the fields pre-filled,
-    so anyone opening the live link can just click Sign in."""
-    demo = (
-        '<div class="demo"><span class="demo-title">✦ Demo login</span>'
-        f'Username <b>{OWNER_USERNAME}</b> &nbsp;·&nbsp; Password <b>{OWNER_PASSWORD}</b><br>'
-        'Already filled in — just hit Sign in.</div>'
-    )
+    """Builds the login page. Only in DEMO_MODE does it show the demo credentials
+    and pre-fill them, so anyone opening the public demo can just click Sign in.
+    Otherwise the form is empty and the password never appears in the page."""
+    demo = user_val = pw_val = ''
+    if DEMO_MODE:
+        u, p = html.escape(OWNER_USERNAME), html.escape(OWNER_PASSWORD)
+        demo = (
+            '<div class="demo"><span class="demo-title">✦ Demo login</span>'
+            f'Username <b>{u}</b> &nbsp;·&nbsp; Password <b>{p}</b><br>'
+            'Already filled in — just hit Sign in.</div>'
+        )
+        user_val, pw_val = u, p
     return (_LOGIN_PAGE
             .replace('{demo}', demo)
             .replace('{error}', error)
-            .replace('{user_val}', OWNER_USERNAME)
-            .replace('{pw_val}', OWNER_PASSWORD))
+            .replace('{user_val}', user_val)
+            .replace('{pw_val}', pw_val))
 
 
 @app.route('/login', methods=['GET', 'POST'])
@@ -240,7 +278,10 @@ def api_logout():
 def demo_reset():
     """Wipes all data and reseeds the starter menu — lets anyone trying the live
     demo start clean. This is a prototype convenience only; a real deployment
-    would never expose a one-click 'delete everything' button."""
+    would never expose a one-click 'delete everything' button, so it only
+    exists when DEMO_MODE is on."""
+    if not DEMO_MODE:
+        return jsonify({'error': 'not found'}), 404
     import sys
     import subprocess
     from db.connection import get_db
