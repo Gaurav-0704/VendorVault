@@ -9,10 +9,14 @@ from db.connection import _connect
 # ---------------------------------------------------------------------------
 
 def _orders_in_range(conn, start_dt, end_dt):
-    """Grabs all order IDs and sources between two datetimes on an open connection."""
+    """Grabs all order IDs and sources between two datetimes on an open connection.
+    created_at is stored as 'YYYY-MM-DD HH:MM:SS' text, so I format the bounds the
+    same way instead of relying on sqlite3's default datetime adapter (deprecated
+    since Python 3.12)."""
+    fmt = '%Y-%m-%d %H:%M:%S'
     return [dict(r) for r in conn.execute(
         'SELECT id, source FROM orders WHERE created_at >= ? AND created_at <= ?',
-        (start_dt, end_dt),
+        (start_dt.strftime(fmt), end_dt.strftime(fmt)),
     ).fetchall()]
 
 

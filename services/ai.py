@@ -117,9 +117,16 @@ def reorder_suggestions(stock_levels, recent_usage=None):
 
 def confirmation_message(parsed_order, currency='₹'):
     """Writes a friendly WhatsApp reply confirming a parsed order."""
-    customer = parsed_order.get('customer') or 'there'
+    # This comes straight from the request body, so cap its size: it goes into
+    # a paid prompt and nothing else bounds it.
+    customer = str(parsed_order.get('customer') or 'there')[:60]
     items = parsed_order.get('lines', [])
-    item_text = ", ".join(f"{i['quantity']}x {i['item']}" for i in items) or "your order"
+    if not isinstance(items, list):
+        items = []
+    item_text = ", ".join(
+        f"{str(i.get('quantity', 1))[:4]}x {str(i.get('item', '?'))[:60]}"
+        for i in items[:20] if isinstance(i, dict)
+    ) or "your order"
     system = (
         "You write short, warm WhatsApp confirmation messages for a restaurant. "
         "One or two lines, friendly, include the items and ask them to confirm. "

@@ -7,6 +7,7 @@
 from flask import Blueprint, request, jsonify
 
 from services import ai
+from services.ai_limits import limiter, client_key
 from database import (
     get_weekly_report, get_stock_levels, get_dashboard_stats,
     get_cost_analysis,
@@ -21,6 +22,15 @@ def _no_key_response():
         'error': 'no_api_key',
         'message': 'Add your Anthropic API key in Settings to turn on AI features.',
     }), 400
+
+
+def _rate_limited():
+    """Returns a 429 response if this call would go over the AI spend caps,
+    else None. Checked after the key check so the no-key path costs nothing."""
+    reason = limiter.check(client_key(request))
+    if reason:
+        return jsonify({'enabled': True, 'error': 'rate_limited', 'message': reason}), 429
+    return None
 
 
 def _ai_error(e):
@@ -50,6 +60,9 @@ def ai_digest():
     # Check the key up front so the no-key path is deterministic and cheap
     if not ai.is_enabled():
         return _no_key_response()
+    limited = _rate_limited()
+    if limited:
+        return limited
     try:
         weekly = get_weekly_report()
         dash = get_dashboard_stats() or {}
@@ -67,6 +80,9 @@ def ai_digest():
 def ai_reorder():
     if not ai.is_enabled():
         return _no_key_response()
+    limited = _rate_limited()
+    if limited:
+        return limited
     try:
         stock = get_stock_levels()
         text = ai.reorder_suggestions(stock)
@@ -81,6 +97,9 @@ def ai_reorder():
 def ai_confirm():
     if not ai.is_enabled():
         return _no_key_response()
+    limited = _rate_limited()
+    if limited:
+        return limited
     try:
         parsed = request.get_json(silent=True) or {}
         text = ai.confirmation_message(parsed)
